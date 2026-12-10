@@ -108,4 +108,36 @@ AI đã dùng (công cụ, cho phần nào), tài liệu đã đọc, người �
 
 ## 6. Bonus (nếu làm)
 
-Không thực hiện phần bonus.
+Đã hoàn thành cả hai bài nâng cao trong thư mục `advanced/` (chi tiết cách chạy tại [advanced/README.md](../../advanced/README.md)):
+
+### 6.1 MCP Apps (`advanced/mcp_apps/`)
+
+- **Triển khai**: MCP server `case-review` ([server.py](../../advanced/mcp_apps/server.py)) dùng `mcp.server.apps.Apps`:
+  - `review_case(case_id)` gắn với `ui://case-review/review.html` (`text/html;profile=mcp-app`), chỉ đọc `outputs/` và `traces/trace.jsonl`, kiểm tra và gắn nhãn `"không liên kết"` cho các `evidence_ref` không có `tool_result_consumed`.
+  - `flag_case(case_id, reason_code)` có `visibility=["app"]`, ghi idempotent vào `review/flags.jsonl` (không sửa `outputs/`).
+  - `list_cases()` và `list_flagged()` cho model/host.
+  - Validate `case_id` bằng `CASE_ID_PATTERN` (chặn `../secrets`) và `reason_code` theo regex `^[A-Z][A-Z0-9_]{2,79}$`; HTML tự chứa, chỉ nhận `event.source === window.parent`, render bằng `textContent`.
+- **Kiểm thử in-process (`advanced/mcp_apps/test_mcp_apps.py`)**: `test_mcp_apps_case_review_end_to_end` PASS bằng `mcp.Client(server)`.
+- **Ảnh chụp UI**:
+
+![MCP Apps Case Review UI](images/mcp-apps-review.png)
+
+- **Thảo luận**:
+  1. *Tách server duyệt khỏi Evidence Gateway*: Để đảm bảo nguyên tắc least-privilege và tính toàn vẹn audit — giao diện duyệt của người vận hành chỉ được đọc kết quả đã xuất (`outputs/`, `traces/`), không thể gọi tool lấy dữ liệu thô mới hay làm nhiễu `audit.jsonl`.
+  2. *Khi nào cần người duyệt trước khi hoàn tiền*: Khi `confidence` thấp (ví dụ `< 0.7`), số tiền hoàn lớn, có `data_conflicts` chưa tự động giải quyết được, hoặc có `evidence_ref` `"không liên kết"`.
+  3. *Dữ liệu không được qua `postMessage`*: `MCP_API_KEY`, `.env`, prompt, chain-of-thought, và dữ liệu cá nhân nhạy cảm không cần thiết.
+
+### 6.2 AG-UI (`advanced/ag_ui/`)
+
+- **Triển khai**: Web app Starlette + SSE ([server.py](../../advanced/ag_ui/server.py)) bọc `solve_case` bằng `ObservingGateway` và `ObservingTrace` (ghi trace riêng ra `traces/agui-trace.jsonl`, không trộn vào `traces/trace.jsonl`):
+  - Stream đầy đủ `RUN_STARTED`, `STATE_SNAPSHOT`, `STEP_STARTED`/`STEP_FINISHED`, `TOOL_CALL_START/ARGS/END/RESULT` (chỉ mang tóm tắt `{evidence_ref, domain, found}`), `STATE_DELTA` (JSON Patch), `TEXT_MESSAGE_*`, kết thúc bằng `RUN_FINISHED` hoặc `RUN_ERROR`.
+  - Hỗ trợ chat hỏi đáp tiếp trong cùng `threadId` chỉ dựa trên `output` đã điều tra.
+- **Kiểm thử (`advanced/ag_ui/test_ag_ui.py`)**: `test_agui_ordering_state_patch_and_followup` và `test_agui_solver_error_emits_run_error` đều PASS.
+- **Ảnh chụp Timeline & Chat**:
+
+![AG-UI Timeline and Chat](images/ag-ui-timeline-chat.png)
+
+- **Thảo luận**:
+  1. *Vì sao `TOOL_CALL_RESULT` chỉ mang tóm tắt*: Giảm băng thông stream SSE và tránh rò rỉ dữ liệu thô/PII của đơn hàng ra frontend.
+  2. *Khi nào gửi lại `STATE_SNAPSHOT`*: Khi bắt đầu một run mới, khi client kết nối lại (reconnect) sau mất mạng, hoặc khi số lượng `STATE_DELTA` tích lũy quá lớn.
+  3. *Khi người dùng đóng tab giữa chừng*: Backend phát hiện `request.is_disconnected()` nên hủy `asyncio.Task` điều tra đang chạy để giải phóng tài nguyên và tránh gọi thêm MCP không cần thiết.
