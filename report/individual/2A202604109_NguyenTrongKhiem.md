@@ -64,15 +64,29 @@ Mỗi case: lời khách nói gì, agent nào gọi tool nào, `evidence_ref` n�
 
 ### 3.1 Một case `insufficient_evidence`
 
-<điền case_id và phân tích>
+- **Case ID**: `L3A_MOCK_007`
+- **Lời khách nói**: *"I paid for order 17730abfa8d9d28e57620c6e99043790 and never heard back. What happened?"*
+- **Agent và tool đã gọi**: `order-agent` gọi `get_order(order_id="17730abfa8d9d28e57620c6e99043790")` và nhận được `data.found = false`.
+- **`evidence_ref` đã dùng**: `ev_MOCK_-v4WVT6zN9Dq_Q4i_CihI1y6F_0hlFeF`.
+- **Kết luận và lý do**: `primary_issue = "insufficient_evidence"`, `case_status = "needs_investigation"`, `confidence = 0.25`, `recommended_refund_brl = 0.0`, `responsible_parties = [{"party_type": "unknown", "party_id": null}]`. Dù khách khẳng định đã thanh toán, dữ liệu từ MCP xác nhận đơn hàng không tồn tại (`found=false`). Hệ thống coi đây là **bằng chứng của sự vắng mặt**, dừng điều tra ngay thay vì suy đoán hay gọi thêm các tool khác, đảm bảo không bịa đặt kết luận.
 
 ### 3.2 Một case có `data_conflicts`
 
-<điền case_id và phân tích>
+- **Case ID**: `L3A_MOCK_021`
+- **Lời khách nói**: *"Order be8e82214fcaada34c6b645f54e20737 arrived 22 days late. I want compensation."*
+- **Agent và tool đã gọi**:
+  - `order-agent` gọi `get_order` (`ev_MOCK_a0wB4jI_eLjvbmA7t86fkSuDM4UaT-Wj`) và `get_order_items` (`ev_MOCK_hlH5i1X-SakfBmSxwu_gqJVk09R-Z1R6`).
+  - `shipment-agent` gọi `get_shipment` (`ev_MOCK_pR--lB_CAKiQB_RK-2JQrOvTLtBC5nt9`).
+  - `policy-agent` gọi `get_policy(topic="data_sources")` (`ev_MOCK_mxklmSwL5y-sm48erizczi52pyxx0Ato`) và `get_policy(topic="late_delivery")` (`ev_MOCK_K13EkfTjHzhgKLpJa66vLFlRthgCLtgv`).
+- **Xung đột & kết luận**: Trường `order.order_delivered_customer_date` khác với `shipment.delivered_at`. Theo `get_policy(topic="data_sources")`, dữ liệu tracking của hãng vận chuyển (`shipment`) là nguồn chuẩn nên được chọn (`resolution_code = "CARRIER_TRACKING_AUTHORITATIVE"`). Dựa trên ngày giao từ `shipment`, đơn giao trễ so với `estimated_delivery_date` (tính theo ngày lịch), nhưng seller bàn giao đúng hạn trước `shipping_limit_date` → kết luận `primary_issue = "late_delivery_logistics"`, `case_status = "action_required"`, `responsible_parties = [{"party_type": "logistics_provider", "party_id": "carrier_loggi"}]`, hoàn phí ship `recommended_refund_brl = 14.1` BRL, `confidence = 0.92`.
 
 ### 3.3 Một case bạn làm sai hoặc không chắc
 
-<điền case_id, vì sao sai hoặc không chắc, sẽ sửa thế nào>
+- **Case ID**: `L3A_MOCK_039`
+- **Lời khách nói**: *"My package for order c7740e0a4fdfedf93d82593caadc5640 came way after the promised date. Not acceptable."*
+- **Vấn đề gặp phải**: Ở điều kiện `fault=0.2`, case này bị rơi vào **fallback sai** (`insufficient_evidence`, `confidence=0.2`, `recommended_refund_brl=0.0`) do `get_order_items` gặp lỗi `503 service unavailable` ở cả 3 lần thử (`RetryPolicy(max_attempts=3)`), khiến hệ thống bỏ lỡ kết luận đúng là lỗi giao trễ do seller.
+- **Đối chiếu ở điều kiện sạch (`fault=0` / `final`)**: `order-agent` gọi `get_order` (`ev_MOCK__TQX-CzF_Hk4fg9QEobJ9lWtje9iEw8L`) và `get_order_items` (`ev_MOCK_AdL9wA9RIN6mSmvYe-oGPLXjasmbZhEd`), `shipment-agent` gọi `get_shipment` (`ev_MOCK_51_um26Ab0NNaQdRJtrVpkTKuU6RTfZl`), `policy-agent` gọi `get_policy(topic="late_delivery")` (`ev_MOCK_of-naQ_c76nqQk-fx6VbB8EN-DQg_L-L`). Kết luận đúng là `primary_issue = "late_delivery_seller"`, `case_status = "action_required"`, hoàn `19.32` BRL (`confidence = 0.95`), bên chịu trách nhiệm là seller `3db66a856d18a9cba7c9241fc5221c50`.
+- **Cách cải thiện**: Có thể dùng `gateway.try_call("get_order_items", ...)` để giữ lại phần evidence `get_order` đã lấy được hoặc cân nhắc tăng `max_attempts` khi chạy ở môi trường mạng tỷ lệ lỗi cao (tuy nhiên vẫn giữ ngưỡng giới hạn retry để tránh treo luồng).
 
 ## 4. Giới hạn
 
@@ -80,17 +94,18 @@ Bài là **mô phỏng**. Với mỗi phần, nêu một hệ quả cụ thể c
 
 | Phần mô phỏng | Hệ quả cho kết luận |
 |---|---|
-| Dữ liệu theo cấu trúc Olist, có tình huống được tiêm thêm | <điền> |
-| Lời khiếu nại sinh từ mẫu câu | <điền> |
-| Gateway chạy local, lỗi tiêm ngẫu nhiên theo `--fault-rate` | <điền> |
-| Chấm bằng scorer so với đáp án có sẵn | <điền> |
+| Dữ liệu theo cấu trúc Olist, có tình huống được tiêm thêm | Các tình huống `refund`, `duplicate_charge`, `payment_mismatch` và xung đột nguồn là dữ liệu tổng hợp bổ sung, nên phân bố lỗi và quy tắc xử lý có tính chất chuẩn hóa hơn nhiều so với dữ liệu vận hành thực tế vốn nhiều ngoại lệ. |
+| Lời khiếu nại sinh từ mẫu câu | Bộ phân loại ý định rule-based (`_classify_intent`) đạt độ chính xác cao trên các mẫu câu tiếng Anh cố định; nếu gặp tin nhắn khách hàng thật viết tự do, đa ngôn ngữ hoặc diễn đạt mơ hồ, rule-based sẽ dễ phân loại sai nhánh nếu không có LLM hỗ trợ. |
+| Gateway chạy local, lỗi tiêm ngẫu nhiên theo `--fault-rate` | Lỗi 503 được tiêm độc lập trên từng request tại local nên phản ánh tốt hành vi retry/backoff, nhưng chưa mô phỏng được các sự cố thực tế như nghẽn mạng kéo dài, lỗi đồng bộ database giữa các microservice hoặc lỗi phân mảnh dữ liệu theo vùng. |
+| Chấm bằng scorer so với đáp án có sẵn | Điểm số phản ánh mức độ khớp với bộ đáp án và cấu trúc schema quy định (ví dụ `confidence`, `cause_code`, `evidence_refs`), chưa đo được trải nghiệm giao tiếp thực tế với khách hàng hay chi phí vận hành của bộ phận CSKH. |
 
 ## 5. Ghi nhận hỗ trợ
 
 AI đã dùng (công cụ, cho phần nào), tài liệu đã đọc, người đã trao đổi:
 
-<điền>
+- **Tài liệu đã đọc**: [README.md](../../README.md), [docs/GUIDE.md](../../docs/GUIDE.md), [docs/mock-server.md](../../docs/mock-server.md), [docs/resilience.md](../../docs/resilience.md), [RUBRIC.md](../../RUBRIC.md), [contracts/schemas/l3a-output-v2.schema.json](../../contracts/schemas/l3a-output-v2.schema.json), và [contracts/scoring/scoring-policy-v2.json](../../contracts/scoring/scoring-policy-v2.json).
+- **Công cụ AI hỗ trợ**: Sử dụng trợ lý AI (Antigravity) để hỗ trợ thiết kế cấu trúc multi-agent trong `src/student_agent/workflow.py`, kiểm tra lint/audit 100 outputs & trace, và tổng hợp số liệu từ `results/runs.csv` vào báo cáo. Toàn bộ logic nghiệp vụ, kịch bản thí nghiệm và kết quả đều được tự chạy kiểm chứng thực tế trên máy cá nhân.
 
 ## 6. Bonus (nếu làm)
 
-<điền: bài nào, thư mục `advanced/...`, cách chạy, ảnh chụp hoặc GIF, test>
+Không thực hiện phần bonus.
